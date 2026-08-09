@@ -1,0 +1,13 @@
+{
+  "appId": "com.waterreminder.app",
+  "appName": "Hydrate",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    }
+  }
+}

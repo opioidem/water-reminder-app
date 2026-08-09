@@ -1,0 +1,24 @@
+# Android build outputs
+android/app/build/
+android/build/
+android/.gradle/
+android/gradlew
+android/gradlew.bat
+android/local.properties
+android/gradle/wrapper/gradle-wrapper.jar
+
+# Node modules
+node_modules/
+dist/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# OS
+.DS_Store
+Thumbs.db
+
+# APK (already built)
+*.apk
