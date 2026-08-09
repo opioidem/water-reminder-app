@@ -14,6 +14,9 @@ function loadData() {
     history: {},
     reminders: { enabled: false, intervalMinutes: 30 },
     lastReminder: null,
+    sleepMode: { enabled: false, bedtime: '22:00', wakeTime: '07:00' },
+    fasting: { active: false, startedAt: null, sessions: [] },
+    paused: false,
   }
 }
 
@@ -27,6 +30,21 @@ function getTodayKey() {
 
 function getDayTotal(history, dayKey) {
   return history[dayKey] || 0
+}
+
+// ─── Sleep Mode Helpers ───────────────────────────────────────
+function isSleepTime(data) {
+  if (!data.sleepMode.enabled) return false
+  const now = new Date()
+  const curMin = now.getHours() * 60 + now.getMinutes()
+  const [bh, bm] = data.sleepMode.bedtime.split(':').map(Number)
+  const [wh, wm] = data.sleepMode.wakeTime.split(':').map(Number)
+  const bedMin = bh * 60 + bm
+  const wakeMin = wh * 60 + wm
+  if (bedMin > wakeMin) {
+    return curMin >= bedMin || curMin < wakeMin
+  }
+  return curMin >= bedMin && curMin < wakeMin
 }
 
 // ─── Icons (inline SVG) ────────────────────────────────────────
@@ -412,6 +430,7 @@ function App() {
   const [showCustom, setShowCustom] = useState(false)
   const [toast, setToast] = useState(null)
   const [justAdded, setJustAdded] = useState(0)
+  const [elapsed, setElapsed] = useState(0)
 
   const todayKey = getTodayKey()
   const current = getDayTotal(data.history, todayKey)
@@ -443,20 +462,30 @@ function App() {
     }
   }, [todayKey, current])
 
-  // Reminder interval
+  // Reminder interval — respects sleep mode and pause
   useEffect(() => {
     if (!data.reminders.enabled) return
+    if (isSleepTime(data)) return
+    if (data.paused) return
     const ms = data.reminders.intervalMinutes * 60 * 1000
     const timer = setInterval(() => {
-      // Show notification
+      if (isSleepTime(data) || data.paused) return
       if ('Notification' in window && Notification.permission === 'granted') {
         new Notification('💧 Time to hydrate!', { body: 'Drink a glass of water now!' })
       }
-      // Vibrate if available
       if (navigator.vibrate) navigator.vibrate([200, 100, 200])
     }, ms)
     return () => clearInterval(timer)
-  }, [data.reminders.enabled, data.reminders.intervalMinutes])
+  }, [data.reminders.enabled, data.reminders.intervalMinutes, data.paused, data.sleepMode])
+
+  // Fasting timer — updates elapsed time every second
+  useEffect(() => {
+    if (!data.fasting.active || !data.fasting.startedAt) return
+    const interval = setInterval(() => {
+      setElapsed(Math.floor((Date.now() - data.fasting.startedAt) / 1000))
+    }, 1000)
+    return () => clearInterval(interval)
+  }, [data.fasting.active, data.fasting.startedAt])
 
   // Request notification permission
   useEffect(() => {
@@ -467,6 +496,53 @@ function App() {
 
   const updateReminders = (newReminders) => {
     setData(prev => ({ ...prev, reminders: newReminders }))
+  }
+
+  const togglePause = () => {
+    setData(prev => ({ ...prev, paused: !prev.paused }))
+  }
+
+  const startFasting = () => {
+    setData(prev => ({
+      ...prev,
+      fasting: { active: true, startedAt: Date.now(), sessions: prev.fasting.sessions || [] },
+    }))
+    setElapsed(0)
+    setToast('🌙 Fasting started — no water reminders tonight')
+  }
+
+  const stopFasting = () => {
+    const session = {
+      startedAt: data.fasting.startedAt,
+      endedAt: Date.now(),
+      duration: Math.floor((Date.now() - data.fasting.startedAt) / 1000),
+    }
+    setData(prev => ({
+      ...prev,
+      fasting: { active: false, startedAt: null, sessions: [session, ...(prev.fasting.sessions || [])] },
+    }))
+    setElapsed(0)
+    setToast('✅ Fasting ended — ' + formatDuration(session.duration))
+  }
+
+  const formatDuration = (totalSeconds) => {
+    const h = Math.floor(totalSeconds / 3600)
+    const m = Math.floor((totalSeconds % 3600) / 60)
+    return h > 0 ? `${h}h ${m}m` : `${m}m`
+  }
+
+  const formatElapsed = (totalSeconds) => {
+    const h = Math.floor(totalSeconds / 3600)
+    const m = Math.floor((totalSeconds % 3600) / 60)
+    return h > 0 ? `${h}:${String(m).padStart(2, '0')}` : `0:${String(m).padStart(2, '0')}`
+  }
+
+  const toggleSleepMode = (enabled) => {
+    setData(prev => ({ ...prev, sleepMode: { ...prev.sleepMode, enabled } }))
+  }
+
+  const updateSleepTimes = (field, value) => {
+    setData(prev => ({ ...prev, sleepMode: { ...prev.sleepMode, [field]: value } }))
   }
 
   const resetToday = () => {
@@ -545,6 +621,162 @@ function App() {
             >
               <PlusIcon /> Custom Amount
             </button>
+
+            {/* Sleep Mode + Pause Card */}
+            <div style={{
+              background: 'var(--bg-card)', borderRadius: 20, padding: 20, marginTop: 20,
+              border: data.sleepMode.enabled ? '1px solid #8b5cf644' : '1px solid transparent',
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <span style={{ fontSize: 22 }}>{data.sleepMode.enabled ? '🌙' : '☀️'}</span>
+                  <span style={{ fontWeight: 600, fontSize: 16 }}>Sleep Mode</span>
+                </div>
+                <button
+                  onClick={() => toggleSleepMode(!data.sleepMode.enabled)}
+                  style={{
+                    width: 52, height: 28, borderRadius: 14, border: 'none', cursor: 'pointer',
+                    background: data.sleepMode.enabled ? '#8b5cf6' : '#374151',
+                    position: 'relative', transition: 'background 0.3s',
+                  }}
+                >
+                  <div style={{
+                    width: 22, height: 22, borderRadius: '50%', background: 'white',
+                    position: 'absolute', top: 3,
+                    left: data.sleepMode.enabled ? 27 : 3,
+                    transition: 'left 0.3s',
+                  }} />
+                </button>
+              </div>
+
+              {data.sleepMode.enabled && (
+                <div style={{ marginBottom: 16 }}>
+                  <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 10 }}>
+                    You'll be reminded from {data.sleepMode.wakeTime} to {data.sleepMode.bedtime}
+                  </div>
+                  <div style={{ display: 'flex', gap: 12 }}>
+                    <div style={{ flex: 1 }}>
+                      <label style={{ fontSize: 12, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>Bedtime</label>
+                      <input
+                        type="time"
+                        value={data.sleepMode.bedtime}
+                        onChange={e => updateSleepTimes('bedtime', e.target.value)}
+                        style={{
+                          width: '100%', padding: '8px 12px', borderRadius: 10,
+                          border: '1px solid #1e3a5f', background: '#0a1628',
+                          color: 'white', fontSize: 15, outline: 'none',
+                        }}
+                      />
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <label style={{ fontSize: 12, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>Wake Time</label>
+                      <input
+                        type="time"
+                        value={data.sleepMode.wakeTime}
+                        onChange={e => updateSleepTimes('wakeTime', e.target.value)}
+                        style={{
+                          width: '100%', padding: '8px 12px', borderRadius: 10,
+                          border: '1px solid #1e3a5f', background: '#0a1628',
+                          color: 'white', fontSize: 15, outline: 'none',
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Pause Button */}
+              <button
+                onClick={togglePause}
+                style={{
+                  width: '100%', padding: '14px', borderRadius: 14,
+                  border: 'none',
+                  background: data.paused ? 'linear-gradient(135deg, #22c55e, #14b8a6)' : 'linear-gradient(135deg, #ef4444, #f97316)',
+                  color: 'white', fontSize: 15, fontWeight: 700,
+                  cursor: 'pointer', display: 'flex', alignItems: 'center',
+                  justifyContent: 'center', gap: 8,
+                }}
+              >
+                {data.paused ? '▶ Resume Reminders' : '⏸ Pause Reminders'}
+              </button>
+            </div>
+
+            {/* Fasting Timer Card */}
+            <div style={{
+              background: 'var(--bg-card)', borderRadius: 20, padding: 20, marginTop: 16,
+              border: data.fasting.active ? '1px solid #f59e0b44' : '1px solid transparent',
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <span style={{ fontSize: 22 }}>🍽️</span>
+                  <div>
+                    <span style={{ fontWeight: 600, fontSize: 16, display: 'block' }}>Fasting Timer</span>
+                    <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                      {data.fasting.active ? 'Started ' + formatElapsed(elapsed) + ' ago' : 'Not fasting'}
+                    </span>
+                  </div>
+                </div>
+                {data.fasting.active && (
+                  <div style={{
+                    fontSize: 28, fontWeight: 800, color: '#f59e0b',
+                    fontVariantNumeric: 'tabular-nums',
+                  }}>
+                    {formatElapsed(elapsed)}
+                  </div>
+                )}
+              </div>
+
+              {/* Fasting Sessions History */}
+              {data.fasting.sessions && data.fasting.sessions.length > 0 && (
+                <div style={{ marginBottom: 16 }}>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>
+                    Recent Sessions
+                  </div>
+                  {data.fasting.sessions.slice(0, 3).map((session, i) => (
+                    <div key={i} style={{
+                      display: 'flex', justifyContent: 'space-between',
+                      padding: '8px 12px', background: '#0a1628',
+                      borderRadius: 10, marginBottom: 6, fontSize: 13,
+                    }}>
+                      <span style={{ color: 'var(--text-secondary)' }}>
+                        {new Date(session.startedAt).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' })}
+                        {' → '}
+                        {new Date(session.endedAt).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                      <span style={{ color: 'var(--accent-cyan)', fontWeight: 600 }}>
+                        {formatDuration(session.duration)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Fasting Action Button */}
+              <button
+                onClick={data.fasting.active ? stopFasting : startFasting}
+                style={{
+                  width: '100%', padding: '14px', borderRadius: 14,
+                  border: 'none',
+                  background: data.fasting.active
+                    ? 'linear-gradient(135deg, #22c55e, #14b8a6)'
+                    : 'linear-gradient(135deg, #f59e0b, #f97316)',
+                  color: 'white', fontSize: 15, fontWeight: 700,
+                  cursor: 'pointer', display: 'flex', alignItems: 'center',
+                  justifyContent: 'center', gap: 8,
+                }}
+              >
+                {data.fasting.active ? '✅ End Fast' : '🌙 Start Fasting'}
+              </button>
+
+              <p style={{
+                fontSize: 12, color: 'var(--text-muted)', marginTop: 10,
+                textAlign: 'center', lineHeight: 1.5,
+              }}>
+                {data.fasting.active
+                  ? 'You can drink water, but no solid food during your fast.'
+                  : 'Start fasting and water reminders will pause automatically.'}
+              </p>
+            </div>
 
             {/* Reminder Section */}
             <ReminderSection
