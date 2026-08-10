@@ -15,11 +15,28 @@ dist/
 .idea/
 .vscode/
 *.iml
+*.code-workspace
 
 # OS
 .DS_Store
 Thumbs.db
+ehthumbs.db
+
+# Environment files
+.env
+.env.local
+.env.*.local
 
 # APK (already built)
 *.apk
-*.apk
+*.aab
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Coverage
+coverage/
+.nyc_output/
